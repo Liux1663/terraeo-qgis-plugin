@@ -6,7 +6,7 @@ description=Live EU EUDR Sentinel-1 SAR zero-deforestation audits & EU TRACES Ge
 version=3.0.0
 author=TerraEO Geospatial
 email=support@terraeo.com
-about=TerraEO brings three operational Earth-observation & physical risk engines directly into QGIS 3.22+ with zero external Python dependencies: (1) EU EUDR Regulation 2023/1115 compliance — validates and auto-repairs active QGIS polygon layers or GeoJSON files for EU TRACES NT and runs live Copernicus Sentinel-1 C-Band SAR (cloud-penetrating radar) + ESA WorldCover 2020 (10m) deforestation audits with SHA-256 receipts; (2) Coupled 3D wildfire spread & optimal GPS fuel-break corridor planning (83.5% Sorensen-Dice benchmark match against US NIFC perimeters); (3) 10m Sentinel-2 to calibrated 1.0m True 4-Band (RGB+NIR, NDVI r=0.9926) GeoTIFF super-resolution. Free starter checks work immediately at https://terraeo.com.
+about=TerraEO brings three operational Earth-observation and physical risk engines directly into QGIS 3.22+ with zero external Python dependencies: (1) EU EUDR Regulation 2023/1115 compliance — validates and auto-repairs active QGIS polygon layers or GeoJSON files for EU TRACES NT and runs live Copernicus Sentinel-1 C-Band SAR (cloud-penetrating radar) + ESA WorldCover 2020 (10m) deforestation audits with SHA-256 receipts; (2) Coupled 3D wildfire spread and optimal GPS fuel-break corridor planning (83.5 percent Sorensen-Dice benchmark match against US NIFC perimeters); (3) 10m Sentinel-2 to calibrated 1.0m True 4-Band (RGB+NIR, NDVI r=0.9926) GeoTIFF super-resolution. Free starter checks work immediately at https://terraeo.com.
 tracker=https://github.com/Liux1663/terraeo-qgis-plugin/issues
 repository=https://github.com/Liux1663/terraeo-qgis-plugin
 homepage=https://terraeo.com
