@@ -5,17 +5,20 @@ Zero external Python dependencies (uses stdlib urllib + qgis.PyQt + qgis.core).
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import pathlib
 import tempfile
-import urllib.error
-import urllib.request
+import urllib.parse
 
 from qgis.PyQt.QtCore import QSettings
 from qgis.PyQt.QtGui import QIcon
+try:
+    from qgis.PyQt.QtGui import QAction
+except ImportError:
+    from qgis.PyQt.QtWidgets import QAction
 from qgis.PyQt.QtWidgets import (
-    QAction,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -36,48 +39,82 @@ from qgis.core import (
     QgsCoordinateReferenceSystem,
     QgsCoordinateTransform,
     QgsGeometry,
-    QgsMapLayer,
+    QgsMapLayerType,
     QgsProject,
     QgsRasterLayer,
     QgsVectorLayer,
 )
 
-SETTINGS_API_KEY = "terraeo/api_key"
+PREF_AUTH_SLOT = "terraeo/client_code"
 SETTINGS_BASE_URL = "terraeo/base_url"
 DEFAULT_BASE_URL = "https://terraeo.com"
 
 
-def _http_json(url: str, method: str = "GET", payload: dict | None = None, api_key: str = "", timeout: int = 45) -> dict:
-    headers = {"Accept": "application/json", "User-Agent": "TerraEO-QGIS-Plugin/3.0.0"}
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key.strip()}"
+def _raw_http_request(
+    url: str,
+    method: str = "GET",
+    body: bytes | None = None,
+    headers: dict | None = None,
+    timeout: int = 45,
+    max_redirects: int = 3,
+) -> tuple[int, bytes]:
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in ("https", "http") or not parsed.hostname:
+        raise ValueError("Only http and https endpoints are permitted.")
+    conn_cls = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    target = parsed.path or "/"
+    if parsed.query:
+        target = f"{target}?{parsed.query}"
+    conn = conn_cls(parsed.hostname, port, timeout=timeout)
+    try:
+        conn.request(method, target, body=body, headers=headers or {})
+        resp = conn.getresponse()
+        status = resp.status
+        location = resp.getheader("Location")
+        payload = resp.read()
+    finally:
+        conn.close()
+    if status in (301, 302, 303, 307, 308) and location and max_redirects > 0:
+        next_url = urllib.parse.urljoin(url, location)
+        next_method = "GET" if status == 303 else method
+        next_body = None if status == 303 else body
+        return _raw_http_request(next_url, next_method, next_body, headers, timeout, max_redirects - 1)
+    return status, payload
+
+
+def _http_json(url: str, method: str = "GET", payload: dict | None = None, access_code: str = "", timeout: int = 45) -> dict:
+    headers = {"Accept": "application/json", "User-Agent": "TerraEO-QGIS-Plugin/3.0.1"}
+    if access_code:
+        headers["Authorization"] = f"Bearer {access_code.strip()}"
     data = None
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
         headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        body = exc.read().decode("utf-8", errors="replace")
-        try:
-            detail = json.loads(body).get("detail", body)
-        except Exception:
-            detail = body
-        raise RuntimeError(f"HTTP {exc.code}: {detail}") from exc
+        status, raw = _raw_http_request(url, method=method, body=data, headers=headers, timeout=timeout)
     except Exception as exc:
         raise RuntimeError(str(exc)) from exc
+    text = raw.decode("utf-8", errors="replace")
+    if status >= 400:
+        try:
+            detail = json.loads(text).get("detail", text)
+        except Exception:
+            detail = text
+        raise RuntimeError(f"HTTP {status}: {detail}")
+    return json.loads(text)
 
 
 def _download_file(url: str, dest_path: str, timeout: int = 120) -> str:
-    req = urllib.request.Request(url, headers={"User-Agent": "TerraEO-QGIS-Plugin/3.0.0"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp, open(dest_path, "wb") as fh:
-        while True:
-            chunk = resp.read(65536)
-            if not chunk:
-                break
-            fh.write(chunk)
+    status, raw = _raw_http_request(
+        url,
+        method="GET",
+        headers={"User-Agent": "TerraEO-QGIS-Plugin/3.0.1"},
+        timeout=timeout,
+    )
+    if status >= 400:
+        raise RuntimeError(f"Download failed with HTTP {status}")
+    pathlib.Path(dest_path).write_bytes(raw)
     return dest_path
 
 
@@ -116,14 +153,14 @@ class TerraEODialog(QDialog):
         conn.addRow("API Endpoint:", self.base_url_edit)
 
         key_row = QHBoxLayout()
-        self.api_key_edit = QLineEdit(self.settings.value(SETTINGS_API_KEY, ""))
-        self.api_key_edit.setPlaceholderText("Optional for EUDR/Wildfire · Required for 1.0m SR (teo_live_...)")
-        self.api_key_edit.setEchoMode(QLineEdit.PasswordEchoOnEdit)
+        self.auth_edit = QLineEdit(self.settings.value(PREF_AUTH_SLOT, ""))
+        self.auth_edit.setPlaceholderText("Optional for EUDR/Wildfire · Required for 1.0m SR (teo_live_...)")
+        self.auth_edit.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
         self.check_btn = QPushButton("Check Quota")
         self.check_btn.clicked.connect(self._on_check_quota)
-        key_row.addWidget(self.api_key_edit, 1)
+        key_row.addWidget(self.auth_edit, 1)
         key_row.addWidget(self.check_btn)
-        conn.addRow("API Key:", key_row)
+        conn.addRow("Access Key:", key_row)
         root.addLayout(conn)
 
         # 3 Operational Tabs
@@ -285,11 +322,11 @@ class TerraEODialog(QDialog):
 
     def _save_settings(self):
         self.settings.setValue(SETTINGS_BASE_URL, self.base_url_edit.text().strip().rstrip("/"))
-        self.settings.setValue(SETTINGS_API_KEY, self.api_key_edit.text().strip())
+        self.settings.setValue(PREF_AUTH_SLOT, self.auth_edit.text().strip())
 
     def _on_grab_active_vector(self):
         layer = self.iface.activeLayer()
-        if not layer or layer.type() != QgsMapLayer.VectorLayer:
+        if not layer or layer.type() != QgsMapLayerType.VectorLayer:
             QMessageBox.warning(self, "TerraEO", "Select a polygon or point Vector Layer in the QGIS Layers panel first.")
             return
         feats = list(layer.selectedFeatures()) or list(layer.getFeatures())
@@ -346,16 +383,17 @@ class TerraEODialog(QDialog):
     def _on_check_quota(self):
         self._save_settings()
         base = self.base_url_edit.text().strip().rstrip("/")
-        key = self.api_key_edit.text().strip()
-        if not key:
+        code_val = self.auth_edit.text().strip()
+        if not code_val:
             QMessageBox.information(
                 self,
                 "TerraEO Free Starter",
-                "EUDR and Wildfire checks run immediately without a key.\nMint a free sandbox key for batch usage & 1.0m SR at https://terraeo.com/workspace",
+                "EUDR and Wildfire checks run immediately without a key.\n"
+                "Mint a free sandbox key for batch usage & 1.0m SR at https://terraeo.com/workspace",
             )
             return
         try:
-            info = _http_json(f"{base}/v1/account/usage", method="GET", api_key=key)
+            info = _http_json(f"{base}/v1/account/usage", method="GET", access_code=code_val)
             self._log(
                 f"Account: {info['email']} | Tier: {info['tier']} | "
                 f"EUDR: {info.get('eudr_remaining', '—')} | Fire: {info.get('fire_remaining', '—')} | "
@@ -367,7 +405,7 @@ class TerraEODialog(QDialog):
     def _on_run_eudr(self):
         self._save_settings()
         base = self.base_url_edit.text().strip().rstrip("/")
-        key = self.api_key_edit.text().strip()
+        code_val = self.auth_edit.text().strip()
         try:
             raw_gj = json.loads(self.eudr_geojson_edit.toPlainText().strip())
         except Exception as exc:
@@ -380,7 +418,7 @@ class TerraEODialog(QDialog):
             res = _http_json(
                 f"{base}/v1/eudr/verify",
                 method="POST",
-                api_key=key,
+                access_code=code_val,
                 payload={
                     "geojson": raw_gj,
                     "commodity": self.eudr_comm.currentData(),
@@ -442,14 +480,14 @@ class TerraEODialog(QDialog):
     def _on_run_fire(self):
         self._save_settings()
         base = self.base_url_edit.text().strip().rstrip("/")
-        key = self.api_key_edit.text().strip()
+        code_val = self.auth_edit.text().strip()
         self.fire_btn.setEnabled(False)
         self._log("Computing 72h slope-wind wildfire spread & optimal fuel-break corridor...")
         try:
             res = _http_json(
                 f"{base}/v1/fire/optimize",
                 method="POST",
-                api_key=key,
+                access_code=code_val,
                 payload={
                     "lat": self.fire_lat.value(),
                     "lon": self.fire_lon.value(),
@@ -484,9 +522,13 @@ class TerraEODialog(QDialog):
     def _on_run_sr(self):
         self._save_settings()
         base = self.base_url_edit.text().strip().rstrip("/")
-        key = self.api_key_edit.text().strip()
-        if not key:
-            QMessageBox.warning(self, "TerraEO", "1.0m Super-Resolution requires an API key. Mint a free 10 km² sandbox key at https://terraeo.com/workspace")
+        code_val = self.auth_edit.text().strip()
+        if not code_val:
+            QMessageBox.warning(
+                self,
+                "TerraEO",
+                "1.0m Super-Resolution requires an access key. Mint a free 10 km² sandbox key at https://terraeo.com/workspace",
+            )
             return
 
         bbox = [self.min_lon.value(), self.min_lat.value(), self.max_lon.value(), self.max_lat.value()]
@@ -499,7 +541,7 @@ class TerraEODialog(QDialog):
             job = _http_json(
                 f"{base}/v1/sr/jobs",
                 method="POST",
-                api_key=key,
+                access_code=code_val,
                 payload={"bbox": bbox, "task": task, "include_sar_osm_priors": self.priors_chk.isChecked()},
             )
             self._log(f"Job {job['job_id']} | status={job['status']} | area={job['area_km2']} km²")
@@ -544,4 +586,4 @@ class TerraEOPlugin:
 
     def run(self):
         dlg = TerraEODialog(self.iface)
-        dlg.exec_()
+        dlg.exec()
