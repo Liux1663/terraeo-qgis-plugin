@@ -3,7 +3,7 @@
 [![Platform](https://img.shields.io/badge/Live_Platform-terraeo.com-0ea5e9)](https://terraeo.com)
 [![Download ZIP](https://img.shields.io/badge/Download_Plugin-.zip-10b981)](https://terraeo.com/downloads/terraeo-qgis-plugin.zip)
 [![QGIS](https://img.shields.io/badge/QGIS-3.22%2B-589632)](https://qgis.org)
-[![License: MIT](https://img.shields.io/badge/License-MIT-22c55e.svg)](LICENSE)
+[![License: GPL v2+](https://img.shields.io/badge/License-GPL_v2%2B-22c55e.svg)](LICENSE)
 
 Official **zero-dependency QGIS 3.22+ desktop plugin** bringing three operational **[TerraEO](https://terraeo.com)** satellite & physical risk engines straight onto your QGIS map canvas (uses only Python stdlib `urllib` + `qgis.PyQt` + `qgis.core` — **zero `pip install` needed**):
 
@@ -40,4 +40,4 @@ Official **zero-dependency QGIS 3.22+ desktop plugin** bringing three operationa
 
 ## License
 
-MIT © [TerraEO](https://terraeo.com) (`support@terraeo.com`)
+GNU General Public License v2.0 or later (required for all official QGIS plugins) © [TerraEO](https://terraeo.com) (`support@terraeo.com`)
